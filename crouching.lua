@@ -33,18 +33,7 @@ local function part(pos, col, s)
     })
 end
 
-local rays = {}
-local function rayTrace(name, pos1, pos2, color)
-    
-    if not rays[name] then
-        rays[name] = {
-            object = core.add_entity(pos1, "giant_stuff:debug_line"):get_luaentity()
-        }
-    end
-    local ray = rays[name]
-    ray.object:update(pos1, pos2, color)
-    ray.timer = 1
-end
+
 
 local default_padding = 0.001
 local padding = {
@@ -53,20 +42,16 @@ local padding = {
     {x = -default_padding, y = 0, z = 0},
     {x = default_padding, y = 0, z = 0},
 }
+
+--- Runs raycasts of player's surroundings and checks if player needs to be confined to fit
 function pmod.get_clearance(player)
     local pos = player:get_pos()
     local data = pmod.get_player(player)
-    for name, ray in pairs(rays) do
-        ray.timer = ray.timer - 0.2
-        if ray.timer < 0 then
-            ray.object.object:set_properties({visual_size = {x = 0, y = 0, z = 0}})
-        end
-    end
 
 
     local box = data.box.params.shape
     local height = (box[5] - box[2]) * data.box.scale
-    local lowestPoint = height -- Haha phantom of the opera reference
+    local lowestPoint = height
     local sides = {
         {x = (box[1] + box[4])/2, y = box[2], z = box[6]}, -- +Z North
         {x = (box[1] + box[4])/2, y = box[2], z = box[3]}, -- -Z South
@@ -78,34 +63,37 @@ function pmod.get_clearance(player)
         local padded = padding[index]
         -- Expand search distance when crouching or confined
         if data.box.clearance < 1.6 * data.box.scale or player:get_player_control().sneak then
+            -- Expand padding to increase search distance
             padded = vector.multiply(padded, -1)
         end
         local side = vector.add(vector.add(pos, dir), padded)
         local rayEnd = vector.add(side, {x=0, y=height, z=0})
         local rayStart = vector.add(side, {x=0, y = default_padding, z=0})
 
-        local ceiling = pos.y + height
         local aheadPos = vector.add(pos, {x=0, y=default_padding + box[2], z=0})
         local stepAheadRay = core.raycast(aheadPos, rayStart, false, true)
         local hit
+        -- Step #1: Search ahead in each direction to see if there is a block in the way
         for pt in stepAheadRay do
             if pt.intersection_point and pmod.get_def(pt.under) then
                 hit = true
-                -- rayTrace("stepAhead_"..index, aheadPos, pt.intersection_point, "red")
                 break
             end
         end
 
+        -- Step #2: If a block is in the way, check if the height of the block is less than player's stepheight
         if hit then
             local stepheight = player:get_properties().stepheight
             local step = vector.add(rayStart, {x=0, y=stepheight, z=0})
             local stepHeightRay = core.raycast(step, rayStart, false, true)
             local yStart = rayStart.y
             for pt in stepHeightRay do
+                -- Check if block is walkable
                 if pt.intersection_point and pmod.get_def(pt.under) then
                     local dist = pt.intersection_point.y - yStart
                     if dist < stepheight and dist > 0 then
-                        -- rayTrace("stepHeight_"..index, rayStart, pt.intersection_point, "orange")
+                        -- Update ray start point to be at the bottom of the obstructing block
+                        -- This will be used in Step #3 to make sure the space above it can be entered
                         rayStart = vector.add(pt.intersection_point, {x=0, y = default_padding, z=0})
                         stepHeight = dist
                     end
@@ -114,65 +102,63 @@ function pmod.get_clearance(player)
             rayEnd = vector.add(rayEnd, vector.multiply(padded, -2))
         end
 
+        -- Step #3: Check the clearance within the space above rayStart
         local clearanceRay = core.raycast(rayStart, rayEnd, false, true)
         for pointed_thing in clearanceRay do
             if pointed_thing then
+                -- Skip blocks that aren't walkable, e.g. Grass
                 if not pmod.get_def(pointed_thing.under) then
-                    -- printVal("Skipping")
                     goto nextBlock
                 end
                 local clearance = pointed_thing.intersection_point.y - rayStart.y
-                -- rayTrace("clearance_"..index, rayStart, pointed_thing.intersection_point, hit and "yellow" or "white")
 
+                -- Ignore spaces when they are too small
                 if clearance < 0.2 * data.box.scale then
                     break
                 end
-                ceiling = math.min(ceiling, pointed_thing.intersection_point.y)
+                -- Set lowestPoint if lower than current lowestPoint
                 lowestPoint = math.min(lowestPoint, clearance)
-                break
+                break -- Stop searching, a walkable block was found
             end
             ::nextBlock::
         end
     end
 
-    
-
-    -- if lowestPoint <= 0.8 then
-    --     lowestPoint = 0.5
-    -- elseif lowestPoint < 1.41 then
-    --     lowestPoint = 0.8
-    -- elseif lowestPoint < 1.7 then
-    --     lowestPoint = 1.41
-    -- else
-    --     lowestPoint = height
-    -- end
-    -- printVal("PRE: "..lowestPoint..", Eye: "..data.box.eye_target)
+    -- Step #4: Check lowestPoint against clearance modes
     for i, mode in ipairs(pmod.clearance_modes) do
+        -- Skip final mode because we check against the next mode later
         if i == #pmod.clearance_modes then
             break
         end
         local nextMode = pmod.clearance_modes[i+1] or {height = height}
+        -- Check if lowestPoint is lower than the next mode's height and set to current mode's height
         if i == 1 and lowestPoint <= nextMode.height * data.box.scale or lowestPoint < nextMode.height * data.box.scale then
             lowestPoint = mode.height * data.box.scale
             data.box.eye_target = mode.eye_height * data.box.scale
-            goto stop
+            goto stop -- Break out of loop, skipping the reset to standing
         end
     end
+    -- If all clearance checks were skipped, reset to standing
     lowestPoint = height
     data.box.eye_target = pmod.clearance_modes[4].eye_height * data.box.scale
     ::stop::
-    -- printVal("POST: "..lowestPoint..", Eye: "..data.box.eye_target)
+
+    -- Finalize to clearance
     data.box.clearance = lowestPoint
 
+    -- Handle physics overrides
     if data.box.clearance == height and data.box.old_physics then
         -- If player isn't confined, reset speed multipliers
         player:set_physics_override(data.box.old_physics)
         data.box.old_physics = nil
     elseif data.box.clearance < height and not data.box.old_physics then
+
+        -- Save speed multipliers
         data.box.old_physics = player:get_physics_override()
+
+        -- Get the multiplier to make the player's walk speed equivalent to crouching speed
         local speed_crouch = pmod.get_mode_speed(player, "crouch")
         player:set_physics_override({
-            -- sneak_glitch = false,
             sneak = data.box.clearance < 1.2 and false or data.box.old_physics.sneak,
             speed_walk = pmod.speed_to_mode(player, speed_crouch, "walk"),
             speed_fast = pmod.speed_to_mode(player, speed_crouch, "fast"),
@@ -180,6 +166,7 @@ function pmod.get_clearance(player)
     end
 end
 
+-- Checks clearance and updates the players collisionbox and eye_height
 function pmod.handle_clearance(player, dtime)
     local data = pmod.get_player(player)
     local box  = data.box.params.shape
@@ -191,23 +178,28 @@ function pmod.handle_clearance(player, dtime)
         pmod.get_clearance(player)
         data.update_timer = 0
     end
+
+    -- If the player goes from prone to standing or vice versa
     if math.max(past_clearance, data.box.clearance) >= pmod.clearance_modes[3].height * data.box.scale and
         math.min(past_clearance, data.box.clearance) < pmod.clearance_modes[3].height * data.box.scale then
+        -- play rustle sfx
         core.sound_play("player_rustle", {
             pos = player:get_pos(),
             to_player = player:get_player_name()
         })
     end
 
-    
-
     local target = data.box.clearance
     local eye_target = data.box.eye_target
+
+    -- Put player in crouching mode when sneaking
+    -- Handled outside of the update_timer so the player can crouch spam (somewhat limited due to the interpolation)
     if player:get_player_control().sneak then
         target = math.min(target, pmod.clearance_modes[3].height * data.box.scale)
         eye_target = math.min(eye_target, pmod.clearance_modes[3].eye_height * data.box.scale)
     end
 
+    -- Set current animation based on clearance
     for i, mode in ipairs(pmod.clearance_modes) do
         if i == #pmod.clearance_modes then
             break
@@ -219,6 +211,8 @@ function pmod.handle_clearance(player, dtime)
         end
     end
 
+    -- Crouching is an additive pose applied on top of existing walk and idle animations, so must be handled separately
+    -- Runs only when pose has to be changed
     if target == 1.41 * data.box.scale and not data.animations.poses.crouch and not data.animations.stationary then
         player:play_animation("pose_crouch", {loop = true, blend = 0.05, priority = 1})
         data.animations.poses.crouch = true
@@ -227,10 +221,12 @@ function pmod.handle_clearance(player, dtime)
         data.animations.poses.crouch = false
     end
 
+    -- If collisionbox height or eye_height doesn't match target
     if data.box.height ~= data.box.clearance or data.box.eye_height ~= eye_target then
-
         if data.box.height ~= target and player:get_velocity().y == 0 then
+            -- Interpolate height to target
             data.box.height = lerp(data.box.height, target, 11.7 * dtime)
+            -- If height is close enough to target set to target
             if math.abs(data.box.height - target) < 0.01 then
                 data.box.height = target
             end
@@ -239,10 +235,12 @@ function pmod.handle_clearance(player, dtime)
         if data.box.eye_height ~= eye_target then
             data.box.eye_height = lerp(data.box.eye_height, eye_target, 11.7 * dtime)
             if math.abs(data.box.eye_height - eye_target) < 0.01 then
+                -- Interpolate eye_height to target
                 data.box.eye_height = eye_target
             end
         end
 
+        -- Update eye_height and collisionbox
         player:set_properties({
             eye_height = data.box.eye_height,
             collisionbox = {box[1], box[2], box[3], box[4], data.box.height, box[6]}
@@ -250,6 +248,7 @@ function pmod.handle_clearance(player, dtime)
     end
 end
 
+-- Clearance testing node
 core.register_node("player_api:slope", {
     description = "Slope",
     drawtype = "nodebox",
@@ -274,10 +273,10 @@ core.register_node("player_api:slope", {
 })
 
 
-
+-- Helper tool
 core.register_tool("player_api:attach_tool", {
     description = "Attach/Detach tool",
-    inventory_image = "saddle.png^default_stick.png^[transformR90^default_stick.png",
+    inventory_image = "cdefault_stick.png^[transformR90^default_stick.png^error_icon_red",
     on_punch = function(itemstack, user, pointed_thing)
         if pointed_thing.type == "node" then return end
         local meta = itemstack:get_meta()
@@ -312,6 +311,7 @@ core.register_tool("player_api:attach_tool", {
     end,
 })
 
+-- Current sit animations: wide, tight, rigid, edge1, ride, knees
 core.register_chatcommand("sit", {
     func = function(name, param)
         local type = param ~= "" and "_"..param or "_wide"

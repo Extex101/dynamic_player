@@ -1,8 +1,9 @@
 pmod = {
-    _VERSION = "alpha-0.0.1",
+    _VERSION = "alpha-0.0.2",
     players = {},
     path = core.get_modpath(core.get_current_modname()),
 
+    -- List of confined states
     clearance_modes = {
         {
             animation = "shimmy",
@@ -20,6 +21,7 @@ pmod = {
             eye_height = 1.2
         },
         {
+            -- Standing
             height = 1.7,
             eye_height = 1.4
         }
@@ -29,10 +31,9 @@ pmod = {
         walk = { speed = 4,},
         sprint = { speed = 4, blend = 0.2 },
         idle = { static = 0.5, blend = 0.2 },
-        crawl = { speed = 1.5, blend = 1},
-        shimmy = { speed = 1.5, blend = 1 },
-        lay_gaze = {blend = 1, static = 0},
-        -- fall = {blend = 0.5, speed = 1, loop = false},
+        crawl = { speed = 1.5 },
+        shimmy = { speed = 1.5 },
+        lay_gaze = {static = 0 },
     },
     default_box = {
         shape = {-0.3, 0.0, -0.3, 0.3, 1.7, 0.3},
@@ -91,14 +92,6 @@ function printVal(...)
     core.chat_send_all(str)
 end
 
--- function player_api.globalstep()
-
--- end
-
--- function player_api.set_animation()
-
--- end
-
 core.register_on_joinplayer(function(player, last_login)
     player:set_physics_override({
         sneak_glitch = false,
@@ -138,7 +131,7 @@ local timer = 1
 core.register_globalstep(function(dtime)
     for name, player in pairs(core.get_connected_players()) do
 
-        -- Doesn't work. RIP
+        -- Doesn't work because get/set_camera is purely a server-side limitation function not actuall getting the client's current camera mode
         -- if player:get_camera().mode == "any" then
         --     local pos = player:get_pos()
         --     local closestPlayer = math.huge
@@ -163,8 +156,9 @@ core.register_globalstep(function(dtime)
         local controls = player:get_player_control()
         local walking = speed > 0.1 or controls.up or controls.down or controls.left or controls.right
         local attached = player_api.player_attached[player:get_player_name()]
-        
+
         local lerpSpeed = 0.001
+        -- Interpolate faster when moving straight
         if (controls.up or controls.down) and not controls.left and not controls.right then
             lerpSpeed = 0.01
         end
@@ -194,6 +188,7 @@ core.register_globalstep(function(dtime)
         if not anim.yaw.lock then
             local yawDiff = angleDiff(yaw, anim.yaw.old) * 0.9
             if not attached then
+                -- Handle player look
                 anim.yaw.body = anim.yaw.body + yawDiff
                 anim.yaw.body = math.min(math.max(anim.yaw.body, -limitBody), limitBody)
                 local Yaw = anim.yaw.body
@@ -210,6 +205,7 @@ core.register_globalstep(function(dtime)
                     }
                 })
             else
+                -- Player look when attached
                 local parent = player:get_attach():get_rotation().y
                 printVal(parent)
                 anim.yaw.body = (-yaw + parent + math.pi) % (math.pi * 2) - math.pi
@@ -229,17 +225,10 @@ core.register_globalstep(function(dtime)
                 })
             end
         end
+
         if not attached then
             pmod.handle_clearance(player, dtime)
         end
-
-        -- if data.box.clearance <= 1 * data.box.scale and data.box.clearance > 0.5 * data.box.scale then
-        --     anim.current = "crawl"
-        -- end
-
-        -- if data.box.clearance <= 0.5 * data.box.scale then
-        --     anim.current = "shimmy"
-        -- end
 
         if anim.current ~= anim.previous then
             player:stop_animation(anim.previous)
@@ -248,14 +237,12 @@ core.register_globalstep(function(dtime)
 
         if math.floor(speed * 10000) ~= math.floor(anim.previous_speed * 10000) then
             player:update_animation(anim.current, pmod.get_animation(anim.current, controls.down and -speed or speed))
-            -- printVal("Updated speed")
             anim.previous_speed = speed
         end
 
         if controls.jump then
             if not anim.poses.jump then
                 player:play_animation("jump", {loop = false, blend = 0.1, max_frame = 12})
-                -- dump "Started jumping"
             end
             anim.poses.jump = true
         else
@@ -264,6 +251,7 @@ core.register_globalstep(function(dtime)
 
         local hand = anim.hand
         local swinging = controls.LMB or controls.RMB
+        -- Orient body to look direction when swinging arm
         if swinging then
             anim.yaw.body = lerp(anim.yaw.body, 0, 0.008 / dtime)
         end
@@ -271,6 +259,7 @@ core.register_globalstep(function(dtime)
 
         if not hand.wasPunching and swinging or swinging and hand.time_since_last_punch > 0.38 / 1.5 then
             hand.time_since_last_punch = 0
+            -- Point swinging arm to player's look pitch
             player:set_bone_override("offset_arm_"..hand.dominant_hand, {
                 rotation = {
                     vec = {x=pitch - math.pi/4, y=0, z=0},
@@ -278,22 +267,20 @@ core.register_globalstep(function(dtime)
                 }
             })
             player:play_animation("punch_"..hand.dominant_hand, {loop = false, blend = 0.1, priority = 3, speed = 1.5})
-            -- dump "Started punching"
         elseif hand.wasPunching and not swinging then
+            -- Reset swinging arm
             player:set_bone_override("offset_arm_"..hand.dominant_hand, {
                 rotation = {
                     interpolation = 0.5
                 }
             })
             player:stop_animation("punch_"..hand.dominant_hand)
-            -- dump "Stopped punching"
         end
-        
+
         anim.previous = anim.current
         anim.yaw.old = yaw
         hand.wasPunching = swinging
         hand.time_since_last_punch = hand.time_since_last_punch + dtime
-        ::next_player::
     end
 end)
 
