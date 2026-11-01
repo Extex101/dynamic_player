@@ -1,55 +1,59 @@
-
 pmod = {
-    _VERSION = "0.0.1",
+    _VERSION = "alpha-0.0.1",
     players = {},
     path = core.get_modpath(core.get_current_modname()),
 
-    crouch_eye_height = 1.2,
-    animations = {
-        walk = {
-            speed = 4,
-            -- Defaults to blend = 1, loop = true, eye_height = 1.3
+    clearance_modes = {
+        {
+            animation = "shimmy",
+            height = 0.5,
+            eye_height = 0.25
         },
-        sprint = {
-            speed = 4,
-            blend = 0.2,
-        },
-        idle = {
-            static = 0.5,
-            blend = 0.2,
-        },
-        crawl = {
-            speed = 1.5,
-            blend = 1,
+        {
+            animation = "crawl",
+            height = 0.8,
             eye_height = 0.6
         },
-        shimmy = {
-            speed = 1.5,
-            blend = 1,
-            eye_height = 0.25
+        {
+            pose = "crouch",
+            height = 1.41,
+            eye_height = 1.2
+        },
+        {
+            height = 1.7,
+            eye_height = 1.4
         }
+    },
+    animations = {
+        -- Defaults to blend = 1, loop = true
+        walk = { speed = 4,},
+        sprint = { speed = 4, blend = 0.2 },
+        idle = { static = 0.5, blend = 0.2 },
+        crawl = { speed = 1.5, blend = 1},
+        shimmy = { speed = 1.5, blend = 1 },
+        lay_gaze = {blend = 1, static = 0},
+        -- fall = {blend = 0.5, speed = 1, loop = false},
     },
     default_box = {
         shape = {-0.3, 0.0, -0.3, 0.3, 1.7, 0.3},
-        height = 1.7,
         eye_height = 1.4
     }
 }
 
--- TODO:
---      FIX STEP CHECK BEING TRIGGERED AGAINST SOLID WALLS WHILE CONFINED
+-- DONE
+--      [X] Make height checks use box[5] - box[2]
+--      [X] FIX STEP CHECK BEING TRIGGERED AGAINST SOLID WALLS WHILE CONFINED
+--      [X] Add left handed punch
+--      [X] Allow for changing of player's size
+-- CANCELLED
 --      Make clearance checks based on percentages of player height (Allow for changing player's size out of the box)
---      Add left handed punch
+--          Not percentages, just multipliers of default values
+
+-- TODO:
 --      Emotes: Sit, Lay, 
 --      Clean up Poses/Animations distinction
---      local textures = pmod.get_textures()
---          textures:set_layer("default:skin", "player.png", 1) -- name, texture, depth
---          local tex, depth = textures:get_layer("default:skin")
---          local tex, name = textures:get_layer(15)
---          textures:remove_layer("default:skin")
---          textures:remove_layer(15)
---          for name, texture in pairs(textures) do
---          for depth, texture in ipairs(textures) do
+--      add player_api and mcl_player compatibility
+--      implement and release onion_api
 --[[
     {
         clearanceChecks = {
@@ -68,9 +72,17 @@ pmod = {
 
 dofile(pmod.path .. "/api.lua")
 dofile(pmod.path .. "/crouching.lua")
-local k  = true
-function println(...)
-    if not k then return end
+
+
+player_api = {
+    player_attached = {},
+    set_animation = pmod.play_pose,
+    register_model = function() end,
+    get_animation = function() return {} end,
+    set_model = function() end,
+}
+
+function printVal(...)
     local args = {...}
     local str = ""
     for _, arg in ipairs(args) do
@@ -102,11 +114,13 @@ core.register_on_joinplayer(function(player, last_login)
     pmod.checkPlayer(player)
     player:set_properties({
         visual = "mesh",
-        mesh = "model.glb",
-        textures = {"character.png"},
+        mesh = "player_layered_wide.gltf", -- model.gltf
+        textures = {"character_new.png"},
         visual_size = {x = 1, y = 1},
+        eye_height = pmod.get_player(player).box.eye_height,
         collisionbox = pmod.get_player(player).box.params.shape
     })
+    -- pmod.set_scale(player, 1.4)
 end)
 
 function lerp(a, b, t)
@@ -122,12 +136,8 @@ local limitBody = math.rad(75)
 local timer = 1
 
 core.register_globalstep(function(dtime)
-    -- timer = timer + dtime
-    if timer > 0.5 then
-        timer = 0
-    end
     for name, player in pairs(core.get_connected_players()) do
-        
+
         -- Doesn't work. RIP
         -- if player:get_camera().mode == "any" then
         --     local pos = player:get_pos()
@@ -138,7 +148,7 @@ core.register_globalstep(function(dtime)
         --         closestPlayer = math.min(quickDist, closestPlayer)
         --     end
         --     if closestPlayer == math.huge or closestPlayer > 80 then
-        --         println("Skipped: "..player:get_player_name())
+        --         printVal("Skipped: "..player:get_player_name())
         --         goto next_player
         --     end
         -- end
@@ -152,15 +162,15 @@ core.register_globalstep(function(dtime)
         local speed = math.sqrt(velocity.x^2 + velocity.z^2)
         local controls = player:get_player_control()
         local walking = speed > 0.1 or controls.up or controls.down or controls.left or controls.right
-
-        local yawDiff = angleDiff(yaw, anim.yaw.old) * 0.9
+        local attached = player_api.player_attached[player:get_player_name()]
+        
         local lerpSpeed = 0.001
         if (controls.up or controls.down) and not controls.left and not controls.right then
             lerpSpeed = 0.01
         end
 
-        if walking then
-
+        if walking and not attached then
+            anim.stationary = false
             -- Get the yaw of the movement direction relative to the player's look yaw and set the body yaw
             local velDir = controls.left and limitBody or controls.right and -limitBody or 0
 
@@ -176,62 +186,76 @@ core.register_globalstep(function(dtime)
             elseif controls.aux1 and anim.current ~= "sprint" then
                 anim.current = "sprint"
             end
-        elseif not walking and anim.current ~= "idle" then
+        elseif not walking and anim.current ~= "idle" and not anim.stationary and not attached then
             anim.current = "idle"
         end
 
 
-        anim.yaw.body = anim.yaw.body + yawDiff
-        anim.yaw.body = math.min(math.max(anim.yaw.body, -limitBody), limitBody)
-        if timer == 0 then
-            local Yaw = anim.yaw.body
-            player:set_bone_override("root", {
-                rotation = {
-                    vec = {x=0, y=-anim.yaw.body, z=0},
-                    blend = 0.5
-                }
-            })
-            player:set_bone_override("look", {
-                rotation = {
-                    vec = {x=pitch, y=Yaw, z=0},
-                    blend = 0.5
-                }
-            })
+        if not anim.yaw.lock then
+            local yawDiff = angleDiff(yaw, anim.yaw.old) * 0.9
+            if not attached then
+                anim.yaw.body = anim.yaw.body + yawDiff
+                anim.yaw.body = math.min(math.max(anim.yaw.body, -limitBody), limitBody)
+                local Yaw = anim.yaw.body
+                player:set_bone_override("root", {
+                    rotation = {
+                        vec = {x=0, y=-anim.yaw.body, z=0},
+                        blend = 0.5
+                    }
+                })
+                player:set_bone_override("look", {
+                    rotation = {
+                        vec = {x=pitch, y=Yaw, z=0},
+                        blend = 0.5
+                    }
+                })
+            else
+                local parent = player:get_attach():get_rotation().y
+                printVal(parent)
+                anim.yaw.body = (-yaw + parent + math.pi) % (math.pi * 2) - math.pi
+                anim.yaw.body = math.min(math.max(anim.yaw.body, -limitBody), limitBody)
+                local Yaw = anim.yaw.body
+                player:set_bone_override("root", {
+                    rotation = {
+                        vec = {x=0, y=0, z=0},
+                        blend = 0.5
+                    }
+                })
+                player:set_bone_override("look", {
+                    rotation = {
+                        vec = {x=pitch, y=Yaw, z=0},
+                        blend = 0.5
+                    }
+                })
+            end
+        end
+        if not attached then
+            pmod.handle_clearance(player, dtime)
         end
 
-        anim.disable_yaw = false
+        -- if data.box.clearance <= 1 * data.box.scale and data.box.clearance > 0.5 * data.box.scale then
+        --     anim.current = "crawl"
+        -- end
 
-        if data.box.clearance <= 1 and data.box.clearance > 0.5 then
-            anim.current = "crawl"
-            anim.disable_yaw = true
-        end
-
-        if data.box.clearance <= 0.5 then
-            anim.current = "shimmy"
-            anim.disable_yaw = true
-        end
+        -- if data.box.clearance <= 0.5 * data.box.scale then
+        --     anim.current = "shimmy"
+        -- end
 
         if anim.current ~= anim.previous then
             player:stop_animation(anim.previous)
             player:play_animation(anim.current, pmod.get_animation(anim.current, controls.down and -speed or speed))
         end
 
-        data.box.eye_target = pmod.animations[anim.current].eye_height or pmod.default_box.eye_height
-        if data.box.clearance == 1.41 then
-            
-            data.box.eye_target = pmod.crouch_eye_height
-        end
-        
-        if math.floor(speed * 10) ~= math.floor(anim.previous_speed * 10) or ((anim.previous_speed / math.abs(anim.previous_speed)) ~= (speed / math.abs(speed))) then
+        if math.floor(speed * 10000) ~= math.floor(anim.previous_speed * 10000) then
             player:update_animation(anim.current, pmod.get_animation(anim.current, controls.down and -speed or speed))
-            -- println("Updated speed")
+            -- printVal("Updated speed")
             anim.previous_speed = speed
         end
 
         if controls.jump then
             if not anim.poses.jump then
                 player:play_animation("jump", {loop = false, blend = 0.1, max_frame = 12})
-                -- println "Started jumping"
+                -- dump "Started jumping"
             end
             anim.poses.jump = true
         else
@@ -254,7 +278,7 @@ core.register_globalstep(function(dtime)
                 }
             })
             player:play_animation("punch_"..hand.dominant_hand, {loop = false, blend = 0.1, priority = 3, speed = 1.5})
-            -- println "Started punching"
+            -- dump "Started punching"
         elseif hand.wasPunching and not swinging then
             player:set_bone_override("offset_arm_"..hand.dominant_hand, {
                 rotation = {
@@ -262,7 +286,7 @@ core.register_globalstep(function(dtime)
                 }
             })
             player:stop_animation("punch_"..hand.dominant_hand)
-            -- println "Stopped punching"
+            -- dump "Stopped punching"
         end
         
         anim.previous = anim.current

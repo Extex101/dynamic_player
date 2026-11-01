@@ -1,54 +1,71 @@
 function pmod.checkPlayer(player)
-    local name = player:get_player_name()
-    if pmod.players[name] then
-        return
+    local name = ""
+    if type(player) == "string" then
+        name = player
+        player = core.get_player_by_name(player)
+    elseif type(player) == "userdata" and player:is_player() then
+        name = player:get_player_name()
     end
+    if pmod.players[name] then
+        return pmod.players[name]
+    end
+    local height = pmod.default_box.shape[5] - pmod.default_box.shape[2]
     pmod.players[name] = {
         box = {
             params = pmod.default_box,
-            height = pmod.default_box.height,
-            clearance = pmod.default_box.height,
-            eye_target = pmod.default_box.eye_height + 0.1,
-            eye_height = pmod.default_box.eye_height
+            height = height,
+            clearance = height,
+            eye_target = pmod.default_box.eye_height,
+            eye_height = pmod.default_box.eye_height,
+            scale = 1
         },
+        update_timer = 0,
         animations = {
             yaw = {
                 old = player:get_look_horizontal(),
-                body = 0
+                body = 0,
+                lock = false
             },
             previous_speed = 0,
             current = "idle",
             previous = "idle",
+            stationary = false,
             poses = {
                 crouch = false,
                 jump = false
             },
             hand = {
-                dominant_hand = "left",
+                dominant_hand = "right",
                 wasPunching = false,
                 time_since_last_punch = 0
             },
-            
-        }
+        },
+        scale = 1,
     }
+    return pmod.players[name]
 end
 
 
 
 function pmod.get_animation(name, speed)
-    local anim = pmod.animations[name]
+    local anim = pmod.animations[name] or {}
     if anim.static then
         return {speed = anim.static, loop = anim.loop or true, blend = anim.blend or 1}
     end
-    return {speed = speed/anim.speed, loop = anim.loop or true, blend = anim.blend or 1}
+    return {speed = speed/(anim.speed or 1), loop = anim.loop or true, blend = anim.blend or 1}
+end
+
+function pmod.play_pose(player, pose)
+    local data = pmod.get_player(player)
+    if data.box.clearance < data.box.height * data.box.scale then
+        return
+    end
+    data.animations.current = pose
+    data.animations.stationary = true
 end
 
 function pmod.get_player(player)
-    local name = player:get_player_name()
-    if not pmod.players[name] then
-        pmod.checkPlayer(player)
-    end
-    return pmod.players[name]
+    return pmod.checkPlayer(player)
 end
 
 local speeds = {
@@ -91,4 +108,20 @@ function pmod.get_def(node)
         return true
     end
     return core.registered_nodes[node.name].walkable
+end
+
+function pmod.set_scale(player, scale)
+    pmod.checkPlayer(player)
+    local data = pmod.get_player(player)
+    data.box.scale = scale
+    local box = data.box.params.shape
+    local newBox = {}
+    for i, v in ipairs(box) do
+        newBox[i] = v * scale
+    end
+    player:set_properties({
+        visual_size = {x = scale, y = scale},
+        eye_height = data.box.eye_target * scale,
+        collisionbox = box
+    })
 end
