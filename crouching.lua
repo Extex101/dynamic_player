@@ -75,7 +75,7 @@ function pmod.get_clearance(player)
         local hit
         -- Step #1: Search ahead in each direction to see if there is a block in the way
         for pt in stepAheadRay do
-            if pt.intersection_point and pmod.get_def(pt.under) then
+            if pt.intersection_point and pmod.is_walkable(pt.under) then
                 hit = true
                 break
             end
@@ -89,7 +89,7 @@ function pmod.get_clearance(player)
             local yStart = rayStart.y
             for pt in stepHeightRay do
                 -- Check if block is walkable
-                if pt.intersection_point and pmod.get_def(pt.under) then
+                if pt.intersection_point and pmod.is_walkable(pt.under) then
                     local dist = pt.intersection_point.y - yStart
                     if dist < stepheight and dist > 0 then
                         -- Update ray start point to be at the bottom of the obstructing block
@@ -107,7 +107,7 @@ function pmod.get_clearance(player)
         for pointed_thing in clearanceRay do
             if pointed_thing then
                 -- Skip blocks that aren't walkable, e.g. Grass
-                if not pmod.get_def(pointed_thing.under) then
+                if not pmod.is_walkable(pointed_thing.under) then
                     goto nextBlock
                 end
                 local clearance = pointed_thing.intersection_point.y - rayStart.y

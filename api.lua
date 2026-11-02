@@ -45,8 +45,6 @@ function pmod.checkPlayer(player)
     return pmod.players[name]
 end
 
-
-
 function pmod.get_animation(name, speed)
     local anim = pmod.animations[name] or {}
     if anim.static then
@@ -67,6 +65,9 @@ end
 function pmod.get_player(player)
     return pmod.checkPlayer(player)
 end
+
+----------------------------------------------------------------------
+-- TODO: replace with onion_api
 
 local speeds = {
     walk = 4,
@@ -91,10 +92,11 @@ function pmod.speed_to_mode(player, speed, mode)
     local newSpeed = speed / (speedMult * speeds[mode])
     return newSpeed
 end
+----------------------------------------------------------------------
 
 ---@param node string|table
 ---@return boolean
-function pmod.get_def(node)
+function pmod.is_walkable(node)
     if not node then
         return false
     end

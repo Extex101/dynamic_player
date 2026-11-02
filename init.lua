@@ -26,8 +26,7 @@ pmod = {
             eye_height = 1.4
         }
     },
-    animations = {
-        -- Defaults to blend = 1, loop = true
+    animations = {-- Defaults to blend = 1, loop = true
         walk = { speed = 4,},
         sprint = { speed = 4, blend = 0.2 },
         idle = { static = 0.5, blend = 0.2 },
@@ -51,6 +50,9 @@ pmod = {
 --          Not percentages, just multipliers of default values
 
 -- TODO:
+--      Swimming
+--      Climbing
+--      Unfortunately there's no way to tell if a player is flying or using noclip right now, but flying animations would be cool
 --      Emotes: Sit, Lay, 
 --      Clean up Poses/Animations distinction
 --      add player_api and mcl_player compatibility
@@ -125,8 +127,6 @@ local function angleDiff(a, b)
 end
 
 local limitBody = math.rad(75)
-
-local timer = 1
 
 core.register_globalstep(function(dtime)
     for name, player in pairs(core.get_connected_players()) do
@@ -241,6 +241,7 @@ core.register_globalstep(function(dtime)
         end
 
         if controls.jump then
+            -- Play jumping animation (offset layer)
             if not anim.poses.jump then
                 player:play_animation("jump", {loop = false, blend = 0.1, max_frame = 12})
             end
