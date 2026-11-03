@@ -83,6 +83,11 @@ player_api = {
     register_model = function() end,
     get_animation = function() return {} end,
     set_model = function() end,
+    set_textures = function(player, textures)
+        player:set_properties({
+            textures = {textures[2]}
+        })
+    end
 }
 
 function printVal(...)

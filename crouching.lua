@@ -276,7 +276,7 @@ core.register_node("player_api:slope", {
 -- Helper tool
 core.register_tool("player_api:attach_tool", {
     description = "Attach/Detach tool",
-    inventory_image = "cdefault_stick.png^[transformR90^default_stick.png^error_icon_red",
+    inventory_image = "default_stick.png^[transformR90^default_stick.png^error_icon_red",
     on_punch = function(itemstack, user, pointed_thing)
         if pointed_thing.type == "node" then return end
         local meta = itemstack:get_meta()
