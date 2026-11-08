@@ -1,5 +1,5 @@
 pmod = {
-    _VERSION = "alpha-0.0.2",
+    _VERSION = "alpha-0.0.3",
     players = {},
     path = core.get_modpath(core.get_current_modname()),
 
@@ -33,6 +33,7 @@ pmod = {
         crawl = { speed = 1.5 },
         shimmy = { speed = 1.5 },
         lay_gaze = {static = 0 },
+        fly = {static = 1, loop = true, blend = 2}
     },
     default_box = {
         shape = {-0.3, 0.0, -0.3, 0.3, 1.7, 0.3},
@@ -94,14 +95,18 @@ function printVal(...)
     local args = {...}
     local str = ""
     for _, arg in ipairs(args) do
-        str = str .. tostring(arg) .. "     "
+        if type(arg) == "table" then
+            str = str .. dump(arg)
+        else
+            str = str .. tostring(arg) .. "     "
+        end
     end
     core.chat_send_all(str)
 end
 
 core.register_on_joinplayer(function(player, last_login)
     player:set_physics_override({
-        sneak_glitch = false,
+        -- sneak_glitch = false,
         speed_fast = 0.35,
         speed = 1.1,
         gravity = 0.98,
@@ -159,6 +164,7 @@ core.register_globalstep(function(dtime)
         local velocity = player:get_velocity()
         local speed = math.sqrt(velocity.x^2 + velocity.z^2)
         local controls = player:get_player_control()
+        local privs = core.get_player_privs(player:get_player_name())
         local walking = speed > 0.1 or controls.up or controls.down or controls.left or controls.right
         local attached = player_api.player_attached[player:get_player_name()]
 
@@ -230,8 +236,108 @@ core.register_globalstep(function(dtime)
                 })
             end
         end
+        -- Fly mode check
+        if privs.fly and not attached then
+            -- If not moving along y axis
+            local moving = true;
+            if velocity.y == 0 and data.state_checks.old_velocity.y == 0 then
+                moving = false
+            end
+            local standing = false
+            if pmod.entityOverlapsWithBoxes(player, 0.02, "#00ff001f", false) then
+                standing = true
+            end
 
-        if not attached then
+            if privs.noclip then -- Small raycast to check if the player is inside of a block
+                local pos = vector.add(player:get_pos(), {x=0, y=data.box.params.shape[2], z=0})
+                local ray = core.raycast(vector.add(pos, {x=0, y=0.01, z=0}), pos, false, true):next()
+                if ray and ray.intersection_normal == vector.zero() then
+                    standing = false
+                end
+            end
+
+
+            -- printVal("Standing", standing)
+            -- Set to flying when not moving and not standing
+            if not data.state_checks.is_flying and not standing and not moving then
+                data.state_checks.is_flying = true
+            end
+
+            -- Reset to not flying only when back on the ground
+            if data.state_checks.is_flying and standing then
+                data.state_checks.is_flying = false
+            end
+        elseif not privs.fly and not privs.noclip then
+            data.state_checks.is_flying = false
+        end
+
+        if data.state_checks.is_flying then
+            anim.current = "fly"
+            local r = vector.rotate(velocity, {x=0, y=-yaw, z=0})
+            local l = 20
+            anim.fly_tilt = {x = lerp(anim.fly_tilt.x, r.z / l, 0.1), z = lerp(anim.fly_tilt.z, r.x / l, 0.1)}
+
+            player:set_bone_override("look", {
+                rotation = {
+                    vec = {x=pitch - anim.fly_tilt.x, y=anim.yaw.body/10, z=anim.fly_tilt.z},
+                    blend = 0.5
+                }
+            })
+            player:set_bone_override("root", {
+                rotation = {
+                    vec = {x=anim.fly_tilt.x, y=-anim.yaw.body/10, z=-anim.fly_tilt.z},
+                    blend = 0.5
+                }
+            })
+            player:set_bone_override("leg_right", {
+                rotation = {
+                    vec = {x=anim.fly_tilt.x, y=0, z=-anim.fly_tilt.z},
+                    blend = 3
+                },
+                position = {
+                    vec = {x=0, y=anim.fly_tilt.z * 2, z=0},
+                    blend = 2
+                }
+            })
+            player:set_bone_override("leg_left", {
+                rotation = {
+                    vec = {x=anim.fly_tilt.x, y=0, z=-anim.fly_tilt.z/2},
+                    blend = 3
+                },
+                position = {
+                    vec = {x=0, y=-anim.fly_tilt.z, z=0},
+                    blend = 2
+                }
+            })
+            player:set_bone_override("arm_right", {
+                rotation = {
+                    vec = {x=-anim.fly_tilt.x - anim.fly_tilt.z, y=0, z=anim.fly_tilt.z * anim.fly_tilt.x},
+                    blend = 3
+                }
+            })
+            player:set_bone_override("arm_left", {
+                rotation = {
+                    vec = {x=-anim.fly_tilt.x + anim.fly_tilt.z, y=0, z=anim.fly_tilt.z * anim.fly_tilt.x},
+                    blend = 3
+                }
+            })
+        elseif not data.state_checks.is_flying and anim.previous == "fly" then
+            local reset = {
+                rotation = {
+                    vec = {x=0, y=0, z=0},
+                    blend = 0.5
+                }
+            }
+            player:set_bone_override("leg_right", reset)
+            player:set_bone_override("leg_left", reset)
+            player:set_bone_override("arm_right", reset)
+            player:set_bone_override("arm_left", reset)
+            anim.fly_tilt = {x = 0, z = 0}
+        end
+
+        -- printVal(data.state_checks.is_flying)
+
+        if not attached and not data.state_checks.is_flying then
             pmod.handle_clearance(player, dtime)
         end
 
@@ -245,7 +351,7 @@ core.register_globalstep(function(dtime)
             anim.previous_speed = speed
         end
 
-        if controls.jump then
+        if controls.jump and not data.state_checks.is_flying then
             -- Play jumping animation (offset layer)
             if not anim.poses.jump then
                 player:play_animation("jump", {loop = false, blend = 0.1, max_frame = 12})
@@ -287,6 +393,7 @@ core.register_globalstep(function(dtime)
         anim.yaw.old = yaw
         hand.wasPunching = swinging
         hand.time_since_last_punch = hand.time_since_last_punch + dtime
+        data.state_checks.old_velocity = velocity
     end
 end)
 

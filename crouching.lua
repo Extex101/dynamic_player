@@ -35,13 +35,27 @@ end
 
 
 
-local default_padding = 0.001
-local padding = {
-    {x = 0, y = 0, z = -default_padding},
-    {x = 0, y = 0, z = default_padding},
-    {x = -default_padding, y = 0, z = 0},
-    {x = default_padding, y = 0, z = 0},
-}
+local dp = 0.001
+-- local padding = {
+--     {x = 0, y = 0, z = -dp},
+--     {x = 0, y = 0, z = dp},
+--     {x = -dp, y = 0, z = 0},
+--     {x = dp, y = 0, z = 0},
+-- }
+
+-- padding = {
+--     {0, 0, -dp, 0, 0, 0},
+--     {0, 0, 0, 0, 0, dp},
+--     {-dp, 0, 0, 0, 0, 0},
+--     {0, 0, 0, dp, 0, 0},
+-- }
+
+-- local directions = {
+--     {3, -1, "x"},
+--     {6, 1, "x"},
+--     {1, -1, "z"},
+--     {4, 1, "z"}
+-- }
 
 --- Runs raycasts of player's surroundings and checks if player needs to be confined to fit
 function pmod.get_clearance(player)
@@ -52,75 +66,52 @@ function pmod.get_clearance(player)
     local box = data.box.params.shape
     local height = (box[5] - box[2]) * data.box.scale
     local lowestPoint = height
-    local sides = {
-        {x = (box[1] + box[4])/2, y = box[2], z = box[6]}, -- +Z North
-        {x = (box[1] + box[4])/2, y = box[2], z = box[3]}, -- -Z South
-        {x = box[4], y = box[2], z = (box[3] + box[6])/2}, -- +X East
-        {x = box[1], y = box[2], z = (box[3] + box[6])/2}  -- -X West
-    }
+    local foot_height = pos.y + box[2]
+    local step_y = foot_height
 
-    for index, dir in ipairs(sides) do
-        local padded = padding[index]
-        -- Expand search distance when crouching or confined
-        if data.box.clearance < 1.6 * data.box.scale or player:get_player_control().sneak then
-            -- Expand padding to increase search distance
-            padded = vector.multiply(padded, -1)
-        end
-        local side = vector.add(vector.add(pos, dir), padded)
-        local rayEnd = vector.add(side, {x=0, y=height, z=0})
-        local rayStart = vector.add(side, {x=0, y = default_padding, z=0})
+    local padding = -dp*2
+    -- Expand search distance when crouching or confined
+    if data.box.clearance < 1.6 * data.box.scale or player:get_player_control().sneak then
+        -- Expand padding to increase search distance
+        padding = dp
+    end
 
-        local aheadPos = vector.add(pos, {x=0, y=default_padding + box[2], z=0})
-        local stepAheadRay = core.raycast(aheadPos, rayStart, false, true)
-        local hit
-        -- Step #1: Search ahead in each direction to see if there is a block in the way
-        for pt in stepAheadRay do
-            if pt.intersection_point and pmod.is_walkable(pt.under) then
-                hit = true
-                break
+    -- Step 1 check if player needs to shrink further to go up a step that is ahead
+    local max_stepheight = player:get_properties().stepheight
+    local directional_box = {box[1]+pos.x, box[2]+pos.y+dp, box[3]+pos.z, box[4]+pos.x, box[2]+pos.y+dp+dp, box[6]+pos.z}
+    directional_box = pmod.pad_box(directional_box, padding)
+    local hit, boxes = pmod.entityOverlapsWithBoxes(directional_box, 0, "yellow")
+    if hit and boxes then
+        for _, nodebox in ipairs(boxes) do
+            -- if top of nodebox is less within the within the player's stepheight
+            if nodebox[5] <= foot_height + max_stepheight then
+                -- set step to the top of highest nodebox
+                step_y = math.max(step_y, nodebox[5] + dp)
             end
         end
+    end
 
-        -- Step #2: If a block is in the way, check if the height of the block is less than player's stepheight
-        if hit then
-            local stepheight = player:get_properties().stepheight
-            local step = vector.add(rayStart, {x=0, y=stepheight, z=0})
-            local stepHeightRay = core.raycast(step, rayStart, false, true)
-            local yStart = rayStart.y
-            for pt in stepHeightRay do
-                -- Check if block is walkable
-                if pt.intersection_point and pmod.is_walkable(pt.under) then
-                    local dist = pt.intersection_point.y - yStart
-                    if dist < stepheight and dist > 0 then
-                        -- Update ray start point to be at the bottom of the obstructing block
-                        -- This will be used in Step #3 to make sure the space above it can be entered
-                        rayStart = vector.add(pt.intersection_point, {x=0, y = default_padding, z=0})
-                        stepHeight = dist
-                    end
-                end
+    -- Step #2: Check the clearance above step
+    local min = {x = box[1], y = box[2], z = box[3]}
+    local max = {x = box[4], y = box[5], z = box[6]}
+
+    local player_box = {min.x, min.y+dp+dp, min.z, max.x, max.y, max.z}
+    player_box = pmod.box_add(player_box, pos)
+    player_box = pmod.pad_box(player_box, padding)
+    player_box = pmod.box_add(player_box, {x = 0, y = step_y + dp - pos.y, z = 0})
+    local hit2, boxes2 = pmod.entityOverlapsWithBoxes(player_box, 0, "blue")
+    if hit2 and boxes2 then
+        local skip = {}
+        for _, nodebox in ipairs(boxes2) do
+            local column = tostring(vector.round({x=nodebox[1], y=0, z=nodebox[3]}))
+
+            -- If bottom of nodebox is above step
+            if nodebox[2] > step_y and not skip[column] then
+                lowestPoint = math.min(lowestPoint, nodebox[2] - step_y)
+                printVal(index)
+            else
+                skip[column] = true -- This x-z column is a wall, ignore
             end
-            rayEnd = vector.add(rayEnd, vector.multiply(padded, -2))
-        end
-
-        -- Step #3: Check the clearance within the space above rayStart
-        local clearanceRay = core.raycast(rayStart, rayEnd, false, true)
-        for pointed_thing in clearanceRay do
-            if pointed_thing then
-                -- Skip blocks that aren't walkable, e.g. Grass
-                if not pmod.is_walkable(pointed_thing.under) then
-                    goto nextBlock
-                end
-                local clearance = pointed_thing.intersection_point.y - rayStart.y
-
-                -- Ignore spaces when they are too small
-                if clearance < 0.2 * data.box.scale then
-                    break
-                end
-                -- Set lowestPoint if lower than current lowestPoint
-                lowestPoint = math.min(lowestPoint, clearance)
-                break -- Stop searching, a walkable block was found
-            end
-            ::nextBlock::
         end
     end
 
