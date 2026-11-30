@@ -84,14 +84,18 @@ function pmod.get_clearance(player)
     if hit and boxes then
         for _, nodebox in ipairs(boxes) do
             -- if top of nodebox is less within the within the player's stepheight
-            if nodebox[5] <= foot_height + max_stepheight then
+            -- And top of player is above target foot_y
+            -- This is because, if the player is already confined to below the target step, we can assume the player has something above them preventing them from going up said step
+            if nodebox[5] <= foot_height + max_stepheight
+                -- and foot_height + data.box.clearance > nodebox[5]
+            then
                 -- set step to the top of highest nodebox
                 step_y = math.max(step_y, nodebox[5] + dp)
             end
         end
     end
 
-    -- Step #2: Check the clearance above step
+    -- Step #2: Check the clearance above step ????? TOTALLY BROKEN
     local min = {x = box[1], y = box[2], z = box[3]}
     local max = {x = box[4], y = box[5], z = box[6]}
 
@@ -101,16 +105,30 @@ function pmod.get_clearance(player)
     player_box = pmod.box_add(player_box, {x = 0, y = step_y + dp - pos.y, z = 0})
     local hit2, boxes2 = pmod.entityOverlapsWithBoxes(player_box, 0, "blue")
     if hit2 and boxes2 then
-        local skip = {}
+        local bad_columns = {}
+        local lowestPoints = {}
         for _, nodebox in ipairs(boxes2) do
-            local column = tostring(vector.round({x=nodebox[1], y=0, z=nodebox[3]}))
+            if nodebox[2] > step_y then -- As long as the bottom is higher than the foot y in step_y
+                table.insert(lowestPoints, {bottom = nodebox[2] - step_y, box=nodebox})
+            else -- Lower or equal
+                table.insert(bad_columns, nodebox)
+            end
+        end
+        -- Don't do skipping, if player is over block
+        for _, bottom in ipairs(lowestPoints) do
+            local skipped = false
+            for _, column in ipairs(bad_columns) do
+                local pbox = {box[1], box[2], box[3], box[4], data.box.clearance - dp, box[6]}
+                pbox = pmod.box_add(pbox, pos)
+                if boxesOverlap(bottom.box, column) and boxesOverlap(bottom.box, pbox) and boxesOverlap(column, pbox) then
 
-            -- If bottom of nodebox is above step
-            if nodebox[2] > step_y and not skip[column] then
-                lowestPoint = math.min(lowestPoint, nodebox[2] - step_y)
-                printVal(index)
-            else
-                skip[column] = true -- This x-z column is a wall, ignore
+                    skipped = true
+                    break
+                else
+                end
+            end
+            if not skipped then
+                lowestPoint = math.min(lowestPoint, bottom.bottom)
             end
         end
     end

@@ -248,7 +248,7 @@ core.register_globalstep(function(dtime)
                 standing = true
             end
 
-            if privs.noclip then -- Small raycast to check if the player is inside of a block
+            if privs.noclip then -- Small raycast to check block normal, determining if the player is inside of a block
                 local pos = vector.add(player:get_pos(), {x=0, y=data.box.params.shape[2], z=0})
                 local ray = core.raycast(vector.add(pos, {x=0, y=0.01, z=0}), pos, false, true):next()
                 if ray and ray.intersection_normal == vector.zero() then
