@@ -36,26 +36,13 @@ end
 
 
 local dp = 0.001
--- local padding = {
---     {x = 0, y = 0, z = -dp},
---     {x = 0, y = 0, z = dp},
---     {x = -dp, y = 0, z = 0},
---     {x = dp, y = 0, z = 0},
--- }
 
--- padding = {
---     {0, 0, -dp, 0, 0, 0},
---     {0, 0, 0, 0, 0, dp},
---     {-dp, 0, 0, 0, 0, 0},
---     {0, 0, 0, dp, 0, 0},
--- }
-
--- local directions = {
---     {3, -1, "x"},
---     {6, 1, "x"},
---     {1, -1, "z"},
---     {4, 1, "z"}
--- }
+local directions = {
+    {polarity = 1, s1 = 1, s2 = 4},
+    {polarity = 1, s1 = 3, s2 = 6},
+    {polarity = -1, s1 = 4, s2 = 1},
+    {polarity = -1, s1 = 6, s2 = 3}
+}
 
 --- Runs raycasts of player's surroundings and checks if player needs to be confined to fit
 function pmod.get_clearance(player)
@@ -64,76 +51,81 @@ function pmod.get_clearance(player)
 
 
     local box = data.box.params.shape
-    local height = (box[5] - box[2]) * data.box.scale
-    local lowestPoint = height
-    local foot_height = pos.y + box[2]
-    local step_y = foot_height
+    local scale = data.box.scale
+    local height = (box[5] - box[2]) * scale
+    local lowestPoint = height -- How much space above feet is avaliable, get's lowered when obstructions are found
+    local foot_height = pos.y + box[2] -- True y level of feet
+    local step_y = foot_height -- Starts at foot_height and is moved up if a step is found
+    local max_stepheight = player:get_properties().stepheight
 
-    local padding = -dp*2
+    -- player collisionbox min-max in world space
+    local min = {x = box[1]+pos.x, y = box[2]+pos.y, z = box[3]+pos.z}
+    local max = {x = box[4]+pos.x, y = box[5]+pos.y, z = box[6]+pos.z}
+
+    local unpad = -dp*2
+    local padding = unpad
     -- Expand search distance when crouching or confined
-    if data.box.clearance < 1.6 * data.box.scale or player:get_player_control().sneak then
+    if data.box.clearance < 1.6 * scale or player:get_player_control().sneak then
         -- Expand padding to increase search distance
         padding = dp
     end
 
-    -- Step 1 check if player needs to shrink further to go up a step that is ahead
-    local max_stepheight = player:get_properties().stepheight
-    local directional_box = {box[1]+pos.x, box[2]+pos.y+dp, box[3]+pos.z, box[4]+pos.x, box[2]+pos.y+dp+dp, box[6]+pos.z}
-    directional_box = pmod.pad_box(directional_box, padding)
-    local hit, boxes = pmod.entityOverlapsWithBoxes(directional_box, 0, "yellow")
-    if hit and boxes then
-        for _, nodebox in ipairs(boxes) do
-            -- if top of nodebox is less within the within the player's stepheight
-            -- And top of player is above target foot_y
-            -- This is because, if the player is already confined to below the target step, we can assume the player has something above them preventing them from going up said step
-            if nodebox[5] <= foot_height + max_stepheight
-                -- and foot_height + data.box.clearance > nodebox[5]
-            then
-                -- set step to the top of highest nodebox
-                step_y = math.max(step_y, nodebox[5] + dp)
-            end
-        end
-    end
-
-    -- Step #2: Check the clearance above step ????? TOTALLY BROKEN
-    local min = {x = box[1], y = box[2], z = box[3]}
-    local max = {x = box[4], y = box[5], z = box[6]}
-
-    local player_box = {min.x, min.y+dp+dp, min.z, max.x, max.y, max.z}
-    player_box = pmod.box_add(player_box, pos)
-    player_box = pmod.pad_box(player_box, padding)
-    player_box = pmod.box_add(player_box, {x = 0, y = step_y + dp - pos.y, z = 0})
-    local hit2, boxes2 = pmod.entityOverlapsWithBoxes(player_box, 0, "blue")
-    if hit2 and boxes2 then
-        local bad_columns = {}
-        local lowestPoints = {}
-        for _, nodebox in ipairs(boxes2) do
-            if nodebox[2] > step_y then -- As long as the bottom is higher than the foot y in step_y
-                table.insert(lowestPoints, {bottom = nodebox[2] - step_y, box=nodebox})
-            else -- Lower or equal
-                table.insert(bad_columns, nodebox)
-            end
-        end
-        -- Don't do skipping, if player is over block
-        for _, bottom in ipairs(lowestPoints) do
-            local skipped = false
-            for _, column in ipairs(bad_columns) do
-                local pbox = {box[1], box[2], box[3], box[4], data.box.clearance - dp, box[6]}
-                pbox = pmod.box_add(pbox, pos)
-                if boxesOverlap(bottom.box, column) and boxesOverlap(bottom.box, pbox) and boxesOverlap(column, pbox) then
-
-                    skipped = true
-                    break
-                else
+    -- Step 1 check padded box within stepheight for steps ahead and then moves step_y up to check area above step
+    if padding ~= unpad then
+        local step_box = {min.x, min.y + dp, min.z, max.x, min.y + max_stepheight, max.z}
+        step_box = pmod.pad_box(step_box, padding)
+        local hit, boxes = pmod.entityOverlapsWithBoxes(step_box)
+        if hit and boxes then
+            local step_max = foot_height + max_stepheight
+            for index, dir in ipairs(directions) do
+                local new_step = step_y
+                local blocked = false
+                for _, nodebox in ipairs(boxes) do
+                    local directional_box = pmod.box_add(step_box, vector.multiply(pos, -1))
+                    directional_box[dir.s2] = directional_box[dir.s1] + (dp * dir.polarity)
+                    directional_box = pmod.box_add(directional_box, pos)
+                    if not blocked and boxesOverlap(directional_box, nodebox) then
+                        -- if max step height is bewteen the top and bottom skip everything
+                        --      Prevents certain bugs pertaining to walls
+                        --      Has the downside of making it so you can't go up a step when touching a wall
+                        if step_max >= nodebox[2] and step_max < nodebox[5] then
+                            blocked = true
+                            break
+                        elseif nodebox[5] <= step_max then
+                            -- if the top of the nodebox is below max step hieght
+                            new_step = math.max(step_y, nodebox[5] + dp)
+                        end
+                    end
+                end
+                if not blocked then
+                    step_y = math.max(step_y, new_step)
                 end
             end
-            if not skipped then
-                lowestPoint = math.min(lowestPoint, bottom.bottom)
+        end
+    end
+
+    -- Step #2: Check the clearance above step_y
+    local offset = step_y - foot_height -- Offset of original foot_height vs current
+    local player_box = {min.x, min.y+offset+dp, min.z, max.x, max.y+offset, max.z}
+    local padded_box = pmod.pad_box(player_box, padding) -- expand box by padding
+    player_box = pmod.pad_box(player_box, -dp) -- shrink box by a small amount
+    local hit2, boxes2 = pmod.entityOverlapsWithBoxes(padded_box)
+    if hit2 and boxes2 then
+        local skip = {}--Columns to be skipped
+        for _, nodebox in ipairs(boxes2) do
+            local column = tostring(vector.round({x=nodebox[1], y=0, z=nodebox[3]}))--Use the x-z position as a key
+
+            -- if bottom of nodebox is above the step
+            -- And either the column hasn't been skipped or the unpadded box overlaps with it
+            if nodebox[2] > step_y and (not skip[column] or boxesOverlap(nodebox, player_box)) then
+                lowestPoint = math.min(lowestPoint, nodebox[2] - step_y)
+            else
+                skip[column] = true -- This x-z column is a wall, ignore
             end
         end
     end
 
-    -- Step #4: Check lowestPoint against clearance modes
+    -- Step #3: Check lowestPoint against clearance modes
     for i, mode in ipairs(pmod.clearance_modes) do
         -- Skip final mode because we check against the next mode later
         if i == #pmod.clearance_modes then
@@ -141,15 +133,16 @@ function pmod.get_clearance(player)
         end
         local nextMode = pmod.clearance_modes[i+1] or {height = height}
         -- Check if lowestPoint is lower than the next mode's height and set to current mode's height
-        if i == 1 and lowestPoint <= nextMode.height * data.box.scale or lowestPoint < nextMode.height * data.box.scale then
-            lowestPoint = mode.height * data.box.scale
-            data.box.eye_target = mode.eye_height * data.box.scale
+        if i == 1 and lowestPoint <= nextMode.height * scale or lowestPoint < nextMode.height * scale then
+            lowestPoint = mode.height * scale
+            data.box.eye_target = mode.eye_height * scale
             goto stop -- Break out of loop, skipping the reset to standing
         end
     end
+
     -- If all clearance checks were skipped, reset to standing
     lowestPoint = height
-    data.box.eye_target = pmod.clearance_modes[4].eye_height * data.box.scale
+    data.box.eye_target = pmod.clearance_modes[4].eye_height * scale
     ::stop::
 
     -- Finalize to clearance
@@ -178,6 +171,8 @@ end
 -- Checks clearance and updates the players collisionbox and eye_height
 function pmod.handle_clearance(player, dtime)
     local data = pmod.get_player(player)
+
+    local scale = data.box.scale
     local box  = data.box.params.shape
 
     data.update_timer = data.update_timer + dtime
@@ -189,8 +184,8 @@ function pmod.handle_clearance(player, dtime)
     end
 
     -- If the player goes from prone to standing or vice versa
-    if math.max(past_clearance, data.box.clearance) >= pmod.clearance_modes[3].height * data.box.scale and
-        math.min(past_clearance, data.box.clearance) < pmod.clearance_modes[3].height * data.box.scale then
+    if math.max(past_clearance, data.box.clearance) >= pmod.clearance_modes[3].height * scale and
+        math.min(past_clearance, data.box.clearance) < pmod.clearance_modes[3].height * scale then
         -- play rustle sfx
         core.sound_play("player_rustle", {
             pos = player:get_pos(),
@@ -204,8 +199,8 @@ function pmod.handle_clearance(player, dtime)
     -- Put player in crouching mode when sneaking
     -- Handled outside of the update_timer so the player can crouch spam (somewhat limited due to the interpolation)
     if player:get_player_control().sneak then
-        target = math.min(target, pmod.clearance_modes[3].height * data.box.scale)
-        eye_target = math.min(eye_target, pmod.clearance_modes[3].eye_height * data.box.scale)
+        target = math.min(target, pmod.clearance_modes[3].height * scale)
+        eye_target = math.min(eye_target, pmod.clearance_modes[3].eye_height * scale)
     end
 
     -- Set current animation based on clearance
@@ -214,7 +209,7 @@ function pmod.handle_clearance(player, dtime)
             break
         end
         local nextMode = pmod.clearance_modes[i+1] or {height = data.box.height}
-        if target < nextMode.height * data.box.scale and mode.animation then
+        if target < nextMode.height * scale and mode.animation then
             data.animations.current = mode.animation
             break
         end
@@ -222,10 +217,10 @@ function pmod.handle_clearance(player, dtime)
 
     -- Crouching is an additive pose applied on top of existing walk and idle animations, so must be handled separately
     -- Runs only when pose has to be changed
-    if target == 1.41 * data.box.scale and not data.animations.poses.crouch and not data.animations.stationary then
+    if target == 1.41 * scale and not data.animations.poses.crouch and not data.animations.stationary then
         player:play_animation("pose_crouch", {loop = true, blend = 0.05, priority = 1})
         data.animations.poses.crouch = true
-    elseif target ~= 1.41 * data.box.scale and data.animations.poses.crouch then
+    elseif target ~= 1.41 * scale and data.animations.poses.crouch then
         player:stop_animation("pose_crouch")
         data.animations.poses.crouch = false
     end

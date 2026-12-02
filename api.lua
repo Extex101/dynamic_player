@@ -297,10 +297,10 @@ end
 function pmod.pad_box(box, pad)
     return {
         box[1] - pad,
-        box[2] - pad,
+        box[2],
         box[3] - pad,
         box[4] + pad,
-        box[5] + pad,
+        box[5],
         box[6] + pad
     }
 end

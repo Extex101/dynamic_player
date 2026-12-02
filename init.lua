@@ -1,5 +1,5 @@
 pmod = {
-    _VERSION = "alpha-0.0.3",
+    _VERSION = "alpha-0.1.0",
     players = {},
     path = core.get_modpath(core.get_current_modname()),
 
@@ -244,7 +244,10 @@ core.register_globalstep(function(dtime)
                 moving = false
             end
             local standing = false
-            if pmod.entityOverlapsWithBoxes(player, 0.02, "#00ff001f", false) then
+            local pbox = data.box.params.shape
+            pbox = pmod.box_add(pbox, player:get_pos())
+            pbox[2] = pbox[2] - 0.001
+            if pmod.entityOverlapsWithBoxes(pbox) then
                 standing = true
             end
 
